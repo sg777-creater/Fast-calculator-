@@ -1,0 +1,6 @@
+{
+  "name": "Calc",
+  "description": "Precision standard and scientific calculator with live expression preview, memory keys, and calculation history tape.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

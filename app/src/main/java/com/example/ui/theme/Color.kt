@@ -1,0 +1,47 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Light — Warm Alabaster / Paper & International Signal Vermilion
+val CalcLightBackground = Color(0xFFF3F1EC)
+val CalcLightDisplayBg = Color(0xFFE8E4DC)
+val CalcLightDisplayBorder = Color(0xFFD6D0C4)
+val CalcLightKeyNumber = Color(0xFFFFFFFF)
+val CalcLightKeyNumberPressed = Color(0xFFEEEAE2)
+val CalcLightKeyUtility = Color(0xFFE2DDD3)
+val CalcLightKeyOperator = Color(0xFFDAD3C6)
+val CalcLightKeySci = Color(0xFFEBE7DF)
+val CalcLightAccent = Color(0xFFE85D2A)
+val CalcLightAccentSoft = Color(0xFFF9DDD2)
+val CalcLightAccentText = Color(0xFFC24315)
+val CalcLightInkPrimary = Color(0xFF1C1B18)
+val CalcLightInkSecondary = Color(0xFF5D5950)
+val CalcLightInkTertiary = Color(0xFF8C867B)
+val CalcLightError = Color(0xFFB3261E)
+val CalcLightDivider = Color(0xFFDAD4C8)
+val CalcLightSheetSurface = Color(0xFFFAF8F4)
+val CalcLightStatusActive = Color(0xFF2D6A4F)
+val CalcLightStatusActiveBg = Color(0xFFD7EAE0)
+
+// Dark — Matte Graphite / Obsidian & Signal Amber-Orange
+val CalcDarkBackground = Color(0xFF141412)
+val CalcDarkDisplayBg = Color(0xFF1C1C19)
+val CalcDarkDisplayBorder = Color(0xFF2E2D29)
+val CalcDarkKeyNumber = Color(0xFF262622)
+val CalcDarkKeyNumberPressed = Color(0xFF33332E)
+val CalcDarkKeyUtility = Color(0xFF32312C)
+val CalcDarkKeyOperator = Color(0xFF3B3932)
+val CalcDarkKeySci = Color(0xFF20201D)
+val CalcDarkAccent = Color(0xFFFF6B35)
+val CalcDarkAccentSoft = Color(0xFF422317)
+val CalcDarkAccentText = Color(0xFFFF8F63)
+val CalcDarkInkPrimary = Color(0xFFF5F3EE)
+val CalcDarkInkSecondary = Color(0xFFB3AEA3)
+val CalcDarkInkTertiary = Color(0xFF7D786E)
+val CalcDarkError = Color(0xFFFF897D)
+val CalcDarkDivider = Color(0xFF2C2B27)
+val CalcDarkSheetSurface = Color(0xFF1A1A17)
+val CalcDarkStatusActive = Color(0xFF74C69D)
+val CalcDarkStatusActiveBg = Color(0xFF1B3529)
+
+val CalcOnAccent = Color(0xFFFFFFFF)
