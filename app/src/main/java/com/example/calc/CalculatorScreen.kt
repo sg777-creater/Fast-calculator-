@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +90,19 @@ fun CalculatorScreen(
     val undoLabel = stringResource(R.string.undo)
     val memSavedMsg = stringResource(R.string.memory_saved)
     val memClearedMsg = stringResource(R.string.memory_cleared)
+    val pinSavedFmt = stringResource(R.string.pin_saved_message)
+    val pinRemovedMsg = stringResource(R.string.pin_removed_message)
+
+    androidx.compose.runtime.LaunchedEffect(state.vaultFeedbackEvent) {
+        val event = state.vaultFeedbackEvent ?: return@LaunchedEffect
+        val message = when (event) {
+            is VaultFeedback.PinSaved -> pinSavedFmt
+            VaultFeedback.PinRemoved -> pinRemovedMsg
+        }
+        viewModel.onConsumeVaultFeedback()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Long)
+    }
 
     val handleCopy: () -> Unit = {
         val text = viewModel.currentCopyText()
@@ -237,14 +251,18 @@ private fun CalculatorMainColumn(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val showVaultIcon = !state.vaultSettings.isPinConfigured || !state.vaultSettings.hideSettingsIcon
+
         // Clean utility toolbar
         CalcToolbar(
             state = state,
             showHistoryButton = showHistoryButton,
             showSciToggle = !alwaysShowScientific,
+            showVaultIcon = showVaultIcon,
             onHistoryClick = viewModel::onOpenHistorySheet,
             onCopyClick = onCopy,
             onToggleScientific = viewModel::onToggleScientific,
+            onVaultClick = viewModel::onOpenVaultEntry,
             onToggleTheme = viewModel::onCycleTheme,
         )
 
@@ -315,9 +333,11 @@ private fun CalcToolbar(
     state: CalculatorUiState,
     showHistoryButton: Boolean,
     showSciToggle: Boolean,
+    showVaultIcon: Boolean,
     onHistoryClick: () -> Unit,
     onCopyClick: () -> Unit,
     onToggleScientific: () -> Unit,
+    onVaultClick: () -> Unit,
     onToggleTheme: () -> Unit,
 ) {
     val colors = CalcTheme.colors
@@ -412,6 +432,20 @@ private fun CalcToolbar(
                             colors.inkPrimary
                         },
                         modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            if (showVaultIcon) {
+                IconButton(
+                    onClick = onVaultClick,
+                    modifier = Modifier.testTag("vault_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VisibilityOff,
+                        contentDescription = stringResource(R.string.cd_vault_settings),
+                        tint = colors.accentText,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

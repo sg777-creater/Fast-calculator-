@@ -1,12 +1,24 @@
 package com.example.calc
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.example.ui.theme.ThemePreference
+import com.example.vault.InstalledAppInfo
+import com.example.vault.VaultAppEntry
+import com.example.vault.VaultNote
+import com.example.vault.VaultPhoto
+import com.example.vault.VaultSettings
+import com.example.vault.VaultStorage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.util.UUID
 
@@ -33,6 +45,17 @@ data class CalculatorUiState(
     val history: List<HistoryEntry> = emptyList(),
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val isHistorySheetOpen: Boolean = false,
+    val vaultSettings: VaultSettings = VaultSettings(),
+    val isVaultUnlocked: Boolean = false,
+    val isPinSetupOpen: Boolean = false,
+    val isChangingPin: Boolean = false,
+    val vaultNotes: List<VaultNote> = emptyList(),
+    val vaultPhotos: List<VaultPhoto> = emptyList(),
+    val vaultApps: List<VaultAppEntry> = emptyList(),
+    val vaultStorageBytes: Long = 0L,
+    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val isLoadingInstalledApps: Boolean = false,
+    val vaultFeedbackEvent: VaultFeedback? = null,
 ) {
     val displayExpression: String
         get() = formatPrettyExpression(expression)
@@ -55,12 +78,41 @@ data class CalculatorUiState(
     }
 }
 
-class CalculatorViewModel : ViewModel() {
+sealed interface VaultFeedback {
+    data class PinSaved(val pin: String) : VaultFeedback
+    data object PinRemoved : VaultFeedback
+}
 
-    private val _uiState = MutableStateFlow(CalculatorUiState())
+class CalculatorViewModel(
+    private val vaultStorage: VaultStorage? = null,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        CalculatorUiState(
+            vaultSettings = vaultStorage?.loadSettings() ?: VaultSettings(),
+        )
+    )
     val uiState: StateFlow<CalculatorUiState> = _uiState.asStateFlow()
 
     private var recentlyClearedHistory: List<HistoryEntry>? = null
+
+    private fun refreshVaultContents() {
+        val storage = vaultStorage ?: return
+        viewModelScope.launch {
+            val notes = withContext(Dispatchers.IO) { storage.loadNotes() }
+            val photos = withContext(Dispatchers.IO) { storage.loadPhotos() }
+            val apps = withContext(Dispatchers.IO) { storage.loadApps() }
+            val bytes = withContext(Dispatchers.IO) { storage.calculateVaultStorageBytes() }
+            _uiState.update {
+                it.copy(
+                    vaultNotes = notes,
+                    vaultPhotos = photos,
+                    vaultApps = apps,
+                    vaultStorageBytes = bytes,
+                )
+            }
+        }
+    }
 
     fun onDigit(digit: Char) {
         _uiState.update { state ->
@@ -329,6 +381,32 @@ class CalculatorViewModel : ViewModel() {
     }
 
     fun onEquals() {
+        val currentExpr = _uiState.value.expression
+        if (currentExpr.isBlank()) return
+
+        // Secret 4-digit PIN gate: if expression is strictly 4 digits matching the saved PIN,
+        // clear the display (without logging to history) and open Hidden Settings.
+        val storage = vaultStorage
+        if (storage != null &&
+            currentExpr.length == 4 &&
+            currentExpr.all { it.isDigit() } &&
+            _uiState.value.vaultSettings.isPinConfigured &&
+            storage.verifyPin(currentExpr)
+        ) {
+            refreshVaultContents()
+            _uiState.update { state ->
+                state.copy(
+                    expression = "",
+                    lastEvaluatedExpression = "",
+                    livePreview = null,
+                    error = null,
+                    justEvaluated = false,
+                    isVaultUnlocked = true,
+                )
+            }
+            return
+        }
+
         _uiState.update { state ->
             if (state.expression.isBlank()) return@update state
             when (val result = CalculatorEngine.evaluate(state.expression, state.angleUnit)) {
@@ -519,11 +597,223 @@ class CalculatorViewModel : ViewModel() {
         }
     }
 
+    fun onOpenVaultEntry() {
+        refreshVaultContents()
+        _uiState.update { it.copy(isVaultUnlocked = true, isPinSetupOpen = false) }
+    }
+
+    fun onStartChangePin() {
+        val alreadyConfigured = _uiState.value.vaultSettings.isPinConfigured
+        _uiState.update { it.copy(isPinSetupOpen = true, isChangingPin = alreadyConfigured) }
+    }
+
+    fun onDismissPinSetup() {
+        _uiState.update { it.copy(isPinSetupOpen = false, isChangingPin = false) }
+    }
+
+    fun onSaveNewPin(pin: String) {
+        val storage = vaultStorage ?: return
+        val wasChanging = _uiState.value.isChangingPin
+        storage.savePin(pin)
+        if (!wasChanging) {
+            // Enable stealth mode by default after first-time PIN setup
+            storage.updateHideSettingsIcon(true)
+        }
+        val updatedSettings = storage.loadSettings()
+        refreshVaultContents()
+        _uiState.update {
+            it.copy(
+                vaultSettings = updatedSettings,
+                isPinSetupOpen = false,
+                isChangingPin = false,
+                isVaultUnlocked = true,
+                vaultFeedbackEvent = VaultFeedback.PinSaved(pin),
+            )
+        }
+    }
+
+    fun onDisablePin() {
+        val storage = vaultStorage ?: return
+        storage.clearPin()
+        val updatedSettings = storage.loadSettings()
+        _uiState.update {
+            it.copy(
+                vaultSettings = updatedSettings,
+                isVaultUnlocked = false,
+                isPinSetupOpen = false,
+                isChangingPin = false,
+                vaultFeedbackEvent = VaultFeedback.PinRemoved,
+            )
+        }
+    }
+
+    fun onLockVault() {
+        _uiState.update { state ->
+            val clearHistory = state.vaultSettings.clearHistoryOnLock
+            state.copy(
+                isVaultUnlocked = false,
+                isPinSetupOpen = false,
+                isChangingPin = false,
+                history = if (clearHistory) emptyList() else state.history,
+            )
+        }
+    }
+
+    fun onAppStopped() {
+        val state = _uiState.value
+        if (state.vaultSettings.autoLockOnExit && (state.isVaultUnlocked || state.isPinSetupOpen)) {
+            onLockVault()
+        }
+    }
+
+    fun onToggleHideSettingsIcon(hide: Boolean) {
+        val storage = vaultStorage ?: return
+        storage.updateHideSettingsIcon(hide)
+        _uiState.update { it.copy(vaultSettings = storage.loadSettings()) }
+    }
+
+    fun onToggleBlockScreenshots(block: Boolean) {
+        val storage = vaultStorage ?: return
+        storage.updateBlockScreenshots(block)
+        _uiState.update { it.copy(vaultSettings = storage.loadSettings()) }
+    }
+
+    fun onToggleAutoLock(autoLock: Boolean) {
+        val storage = vaultStorage ?: return
+        storage.updateAutoLockOnExit(autoLock)
+        _uiState.update { it.copy(vaultSettings = storage.loadSettings()) }
+    }
+
+    fun onToggleClearHistoryOnLock(clear: Boolean) {
+        val storage = vaultStorage ?: return
+        storage.updateClearHistoryOnLock(clear)
+        _uiState.update { it.copy(vaultSettings = storage.loadSettings()) }
+    }
+
+    fun onSaveVaultNote(id: String?, title: String, body: String) {
+        val storage = vaultStorage ?: return
+        val now = System.currentTimeMillis()
+        val updated = if (id == null) {
+            listOf(VaultNote(title = title, body = body, updatedAtMillis = now)) + _uiState.value.vaultNotes
+        } else {
+            _uiState.value.vaultNotes.map { note ->
+                if (note.id == id) note.copy(title = title, body = body, updatedAtMillis = now) else note
+            }.sortedByDescending { it.updatedAtMillis }
+        }
+        _uiState.update { it.copy(vaultNotes = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.saveNotes(updated)
+            val bytes = storage.calculateVaultStorageBytes()
+            _uiState.update { it.copy(vaultStorageBytes = bytes) }
+        }
+    }
+
+    fun onDeleteVaultNote(id: String) {
+        val storage = vaultStorage ?: return
+        val updated = _uiState.value.vaultNotes.filterNot { it.id == id }
+        _uiState.update { it.copy(vaultNotes = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.saveNotes(updated)
+            val bytes = storage.calculateVaultStorageBytes()
+            _uiState.update { it.copy(vaultStorageBytes = bytes) }
+        }
+    }
+
+    fun onImportVaultPhoto(uri: Uri, onComplete: (Boolean) -> Unit) {
+        val storage = vaultStorage ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                storage.importPhotoFromUri(uri)
+            }
+            if (imported != null) {
+                val bytes = withContext(Dispatchers.IO) { storage.calculateVaultStorageBytes() }
+                _uiState.update {
+                    it.copy(
+                        vaultPhotos = listOf(imported) + it.vaultPhotos,
+                        vaultStorageBytes = bytes,
+                    )
+                }
+                onComplete(true)
+            } else {
+                onComplete(false)
+            }
+        }
+    }
+
+    fun onDeleteVaultPhoto(photo: VaultPhoto) {
+        val storage = vaultStorage ?: return
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                storage.deletePhoto(photo)
+                storage.calculateVaultStorageBytes()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    vaultPhotos = state.vaultPhotos.filterNot { it.id == photo.id },
+                    vaultStorageBytes = bytes,
+                )
+            }
+        }
+    }
+
+    fun onLoadInstalledApps() {
+        val storage = vaultStorage ?: return
+        if (_uiState.value.isLoadingInstalledApps) return
+        _uiState.update { it.copy(isLoadingInstalledApps = true) }
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                storage.loadInstalledLaunchableApps()
+            }
+            _uiState.update { it.copy(installedApps = apps, isLoadingInstalledApps = false) }
+        }
+    }
+
+    fun onSaveVaultApps(apps: List<VaultAppEntry>) {
+        val storage = vaultStorage ?: return
+        val sorted = apps.sortedBy { it.label.lowercase() }
+        _uiState.update { it.copy(vaultApps = sorted) }
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.saveApps(sorted)
+            val bytes = storage.calculateVaultStorageBytes()
+            _uiState.update { it.copy(vaultStorageBytes = bytes) }
+        }
+    }
+
+    fun onRemoveVaultApp(packageName: String) {
+        val storage = vaultStorage ?: return
+        val updated = _uiState.value.vaultApps.filterNot { it.packageName == packageName }
+        _uiState.update { it.copy(vaultApps = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.saveApps(updated)
+            val bytes = storage.calculateVaultStorageBytes()
+            _uiState.update { it.copy(vaultStorageBytes = bytes) }
+        }
+    }
+
+    fun onConsumeVaultFeedback() {
+        _uiState.update { it.copy(vaultFeedbackEvent = null) }
+    }
+
     private fun hasOperationOrFunction(expr: String): Boolean {
         return expr.any {
             it == '+' || it == '×' || it == '÷' || it == '^' ||
                 it == '%' || it == '!' || it == '√' || it == 'π' || it == 'e' ||
                 it.isLetter() || (it == '−' && expr.indexOf('−') > 0)
         }
+    }
+}
+
+class CalculatorViewModelFactory(
+    private val vaultStorage: VaultStorage,
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(CalculatorViewModel::class.java)) {
+            return CalculatorViewModel(vaultStorage) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }
